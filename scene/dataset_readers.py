@@ -68,8 +68,9 @@ def getNerfppNorm(cam_info):
 
     return {"translate": translate, "radius": radius}
 
-def readColmapCameras(cam_extrinsics, cam_intrinsics, depths_params, images_folder, depths_folder, test_cam_names_list):
+def readColmapCameras(cam_extrinsics, cam_intrinsics, depths_params, images_folder, depths_folder, test_cam_names_list, scene_root="", val_folder=""):
     cam_infos = []
+    val_abs = os.path.normcase(os.path.abspath(val_folder)) if val_folder else ""
     for idx, key in enumerate(cam_extrinsics):
         sys.stdout.write('\r')
         # the exact output you're looking for:
@@ -105,13 +106,21 @@ def readColmapCameras(cam_extrinsics, cam_intrinsics, depths_params, images_fold
             except:
                 print("\n", key, "not found in depths_params")
 
-        image_path = os.path.join(images_folder, extr.name)
         image_name = extr.name
+        if val_folder:
+            # COLMAP names are relative to the scene root (e.g. images/foo.png, val/bar.png).
+            image_path = os.path.join(scene_root, extr.name)
+            if not os.path.isfile(image_path):
+                raise FileNotFoundError(f"Registered COLMAP image not found: {image_path}")
+            is_test = os.path.commonpath([os.path.normcase(os.path.abspath(image_path)), val_abs]) == val_abs
+        else:
+            image_path = os.path.join(images_folder, extr.name)
+            is_test = image_name in test_cam_names_list
         depth_path = os.path.join(depths_folder, f"{extr.name[:-n_remove]}.png") if depths_folder != "" else ""
 
         cam_info = CameraInfo(uid=uid, R=R, T=T, FovY=FovY, FovX=FovX, depth_params=depth_params,
                               image_path=image_path, image_name=image_name, depth_path=depth_path,
-                              width=width, height=height, is_test=image_name in test_cam_names_list)
+                              width=width, height=height, is_test=is_test)
         cam_infos.append(cam_info)
 
     sys.stdout.write('\n')
@@ -176,7 +185,17 @@ def readColmapSceneInfo(path, images, depths, eval, train_test_exp, llffhold=8):
             print(f"An unexpected error occurred when trying to open depth_params.json file: {e}")
             sys.exit(1)
 
-    if eval:
+    val_folder = os.path.join(path, "val")
+    use_folder_split = os.path.isdir(val_folder)
+
+    if use_folder_split:
+        # Folder-level split: images/ for training, val/ for testing (regardless of --eval).
+        if train_test_exp:
+            raise ValueError("--train_test_exp is incompatible with the folder-level val split "
+                             "because it adds test views to training (data leakage).")
+        print("------------FOLDER SPLIT (images / val)-------------")
+        test_cam_names_list = []
+    elif eval:
         if "360" in path:
             llffhold = 8
         if llffhold:
@@ -194,11 +213,16 @@ def readColmapSceneInfo(path, images, depths, eval, train_test_exp, llffhold=8):
     cam_infos_unsorted = readColmapCameras(
         cam_extrinsics=cam_extrinsics, cam_intrinsics=cam_intrinsics, depths_params=depths_params,
         images_folder=os.path.join(path, reading_dir), 
-        depths_folder=os.path.join(path, depths) if depths != "" else "", test_cam_names_list=test_cam_names_list)
+        depths_folder=os.path.join(path, depths) if depths != "" else "", test_cam_names_list=test_cam_names_list,
+        scene_root=path, val_folder=val_folder if use_folder_split else "")
     cam_infos = sorted(cam_infos_unsorted.copy(), key = lambda x : x.image_name)
 
+    # --train_test_exp is rejected above for folder-level splits, so val views never enter training.
     train_cam_infos = [c for c in cam_infos if train_test_exp or not c.is_test]
     test_cam_infos = [c for c in cam_infos if c.is_test]
+    if use_folder_split and (not train_cam_infos or not test_cam_infos):
+        raise RuntimeError(f"Folder-level split requires non-empty training ('{reading_dir}') and 'val' views; "
+                           f"found {len(train_cam_infos)} train and {len(test_cam_infos)} test cameras.")
 
     nerf_normalization = getNerfppNorm(train_cam_infos)
 
