@@ -106,15 +106,27 @@ def readColmapCameras(cam_extrinsics, cam_intrinsics, depths_params, images_fold
             except:
                 print("\n", key, "not found in depths_params")
 
-        image_name = extr.name
         if val_folder:
-            # COLMAP names are relative to the scene root (e.g. images/foo.png, val/bar.png).
-            image_path = os.path.join(scene_root, extr.name)
-            if not os.path.isfile(image_path):
-                raise FileNotFoundError(f"Registered COLMAP image not found: {image_path}")
+            # COLMAP names may be scene-root-relative (images/foo.png, val/bar.png)
+            # or plain basenames (foo.png) if views were split after reconstruction.
+            if os.path.dirname(extr.name.replace("\\", "/")):
+                candidates = [os.path.join(scene_root, extr.name)]
+                image_name = extr.name
+            else:
+                candidates = [os.path.join(images_folder, extr.name), os.path.join(val_folder, extr.name)]
+                image_name = ""
+            found = [c for c in candidates if os.path.isfile(c)]
+            if len(found) != 1:
+                if not found:
+                    raise FileNotFoundError(f"Registered COLMAP image not found: {', '.join(candidates)}")
+                raise ValueError(f"Registered COLMAP image '{extr.name}' exists in both training and val folders: {found}")
+            image_path = found[0]
+            if not image_name:
+                image_name = os.path.relpath(image_path, scene_root).replace("\\", "/")
             is_test = os.path.commonpath([os.path.normcase(os.path.abspath(image_path)), val_abs]) == val_abs
         else:
             image_path = os.path.join(images_folder, extr.name)
+            image_name = extr.name
             is_test = image_name in test_cam_names_list
         depth_path = os.path.join(depths_folder, f"{extr.name[:-n_remove]}.png") if depths_folder != "" else ""
 
