@@ -40,6 +40,21 @@ try:
 except:
     SPARSE_ADAM_AVAILABLE = False
 
+def cap_gaussians(gaussians, max_gaussians):
+    if max_gaussians <= 0:
+        return
+    n = gaussians.get_xyz.shape[0]
+    if n <= max_gaussians:
+        return
+    # Densification appends new Gaussians at the end, so drop the newest excess.
+    mask = torch.zeros(n, device="cuda", dtype=torch.bool)
+    mask[max_gaussians:] = True
+    # prune_points expects tmp_radii to be a per-Gaussian tensor.
+    gaussians.tmp_radii = torch.zeros(n, device="cuda")
+    gaussians.prune_points(mask)
+    gaussians.tmp_radii = None
+    torch.cuda.empty_cache()
+
 def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoint_iterations, checkpoint, debug_from):
 
     if not SPARSE_ADAM_AVAILABLE and opt.optimizer_type == "sparse_adam":
@@ -53,6 +68,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
     if checkpoint:
         (model_params, first_iter) = torch.load(checkpoint)
         gaussians.restore(model_params, opt)
+    cap_gaussians(gaussians, getattr(opt, "max_gaussians", 0))
 
     bg_color = [1, 1, 1] if dataset.white_background else [0, 0, 0]
     background = torch.tensor(bg_color, dtype=torch.float32, device="cuda")
@@ -173,6 +189,8 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
                 if iteration % opt.opacity_reset_interval == 0 or (dataset.white_background and iteration == opt.densify_from_iter):
                     gaussians.reset_opacity()
 
+            cap_gaussians(gaussians, getattr(opt, "max_gaussians", 0))
+
             # Optimizer step
             if iteration < opt.iterations:
                 gaussians.exposure_optimizer.step()
@@ -267,6 +285,7 @@ if __name__ == "__main__":
     parser.add_argument('--disable_viewer', action='store_true', default=False)
     parser.add_argument("--checkpoint_iterations", nargs="+", type=int, default=[])
     parser.add_argument("--start_checkpoint", type=str, default = None)
+    parser.add_argument("--max_gaussians", type=int, default=0, help="Maximum number of Gaussians (0 = unlimited).")
     args = parser.parse_args(sys.argv[1:])
     args.save_iterations.append(args.iterations)
     
@@ -279,7 +298,9 @@ if __name__ == "__main__":
     if not args.disable_viewer:
         network_gui.init(args.ip, args.port)
     torch.autograd.set_detect_anomaly(args.detect_anomaly)
-    training(lp.extract(args), op.extract(args), pp.extract(args), args.test_iterations, args.save_iterations, args.checkpoint_iterations, args.start_checkpoint, args.debug_from)
+    opt = op.extract(args)
+    opt.max_gaussians = args.max_gaussians
+    training(lp.extract(args), opt, pp.extract(args), args.test_iterations, args.save_iterations, args.checkpoint_iterations, args.start_checkpoint, args.debug_from)
 
     # All done
     print("\nTraining complete.")
