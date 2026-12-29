@@ -76,11 +76,27 @@ def evaluate(model_paths):
                 print("  SSIM : {:>12.7f}".format(torch.tensor(ssims).mean(), ".5"))
                 print("  PSNR : {:>12.7f}".format(torch.tensor(psnrs).mean(), ".5"))
                 print("  LPIPS: {:>12.7f}".format(torch.tensor(lpipss).mean(), ".5"))
+
+                timing = {}
+                timing_path = method_dir / "render_timing.json"
+                if not timing_path.exists():
+                    timing_path = Path(scene_dir) / "render_timing.json"
+                if timing_path.exists():
+                    try:
+                        with open(timing_path) as f:
+                            timing = json.load(f)
+                    except:
+                        timing = {}
+                if "fps" in timing and "total_time" in timing:
+                    print("  FPS  : {:>12.2f}".format(timing["fps"]))
+                    print("  TIME : {:>12.2f}".format(timing["total_time"]))
                 print("")
 
                 full_dict[scene_dir][method].update({"SSIM": torch.tensor(ssims).mean().item(),
                                                         "PSNR": torch.tensor(psnrs).mean().item(),
                                                         "LPIPS": torch.tensor(lpipss).mean().item()})
+                if "fps" in timing and "total_time" in timing:
+                    full_dict[scene_dir][method].update({"FPS": timing["fps"], "total_time": timing["total_time"]})
                 per_view_dict[scene_dir][method].update({"SSIM": {name: ssim for ssim, name in zip(torch.tensor(ssims).tolist(), image_names)},
                                                             "PSNR": {name: psnr for psnr, name in zip(torch.tensor(psnrs).tolist(), image_names)},
                                                             "LPIPS": {name: lp for lp, name in zip(torch.tensor(lpipss).tolist(), image_names)}})
