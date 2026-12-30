@@ -176,20 +176,30 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
                 print("\n[ITER {}] Saving Gaussians".format(iteration))
                 scene.save(iteration)
 
+            max_gaussians = getattr(opt, "max_gaussians", 0)
+            cap_reached = max_gaussians > 0 and gaussians.get_xyz.shape[0] >= max_gaussians
+
             # Densification
-            if iteration < opt.densify_until_iter:
+            if iteration < opt.densify_until_iter and not cap_reached:
                 # Keep track of max radii in image-space for pruning
                 gaussians.max_radii2D[visibility_filter] = torch.max(gaussians.max_radii2D[visibility_filter], radii[visibility_filter])
                 gaussians.add_densification_stats(viewspace_point_tensor, visibility_filter)
 
                 if iteration > opt.densify_from_iter and iteration % opt.densification_interval == 0:
-                    size_threshold = 20 if iteration > opt.opacity_reset_interval else None
-                    gaussians.densify_and_prune(opt.densify_grad_threshold, 0.005, scene.cameras_extent, size_threshold, radii)
+                    if getattr(opt, "disable_pruning", False):
+                        # Sigmoid opacities are >= 0, so -1.0 disables opacity pruning;
+                        # None disables screen/world-size pruning. Densification (incl.
+                        # split parent removal) still runs unchanged.
+                        min_opacity, size_threshold = -1.0, None
+                    else:
+                        min_opacity = 0.005
+                        size_threshold = 20 if iteration > opt.opacity_reset_interval else None
+                    gaussians.densify_and_prune(opt.densify_grad_threshold, min_opacity, scene.cameras_extent, size_threshold, radii)
                 
                 if iteration % opt.opacity_reset_interval == 0 or (dataset.white_background and iteration == opt.densify_from_iter):
                     gaussians.reset_opacity()
 
-            cap_gaussians(gaussians, getattr(opt, "max_gaussians", 0))
+            cap_gaussians(gaussians, max_gaussians)
 
             # Optimizer step
             if iteration < opt.iterations:
